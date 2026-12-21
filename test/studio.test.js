@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStore, createProject, addRequirement, addDecision, addArtifact, approveArtifact, recordDecision } = require('../lib');
+const { createStore, createProject, addRequirement, addDecision, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange } = require('../lib');
 
 test('project data persists and requirements retain versions', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-test-'));
@@ -56,6 +56,28 @@ test('new Shape version invalidates reviewed Spec and older versions cannot be a
   assert.throws(() => approveArtifact(project, shape.id, { approver: 'Reviewer' }), /latest version/);
 });
 
+test('source-linked rule change needs review and a new Spec version', () => {
+  const state = { archetypes: [{ id: 'a' }], projects: [] };
+  const p = createProject(state, { name: 'Pilot', brief: 'Original brief', archetypeIds: ['a'] });
+  const note = addSource(p, { label: 'Interview', content: 'Reviewer approves' });
+  const rule = addRule(p, { title: 'Review', statement: 'One reviewer approves', sourceIds: [note.id], acceptanceExamples: ['Given submitted, when reviewed, then approved'] });
+  const shape = addArtifact(p, { type: 'shape', sourceRef: 'Original brief', content: 'Review flow' });
+  approveArtifact(p, shape.id, { approver: 'Owner' });
+  const spec = addArtifact(p, { type: 'spec', sourceRef: 'Shape v1', content: 'Review rule', ruleIds: [rule.id] });
+  approveArtifact(p, spec.id, { approver: 'Owner' });
+  const change = proposeChange(p, rule.id, { title: 'Two reviewers', statement: 'Two reviewers approve', sourceIds: [note.id], acceptanceExamples: ['Given submitted, when two approve, then approved'], reason: 'New policy', requestedBy: 'Owner' });
+  assert.equal(change.impact.specLinked, true);
+  assert.equal(rule.version, 1);
+  reviewChange(p, change.id, { reviewer: 'Owner', decision: 'approved' });
+  assert.equal(rule.version, 2);
+  assert.equal(rule.history[0].version, 1);
+  assert.equal(spec.status, 'stale');
+  assert.throws(() => approveArtifact(p, spec.id, { approver: 'Owner' }), /new Spec version/);
+  const revised = addArtifact(p, { type: 'spec', sourceRef: 'Change request', content: 'Two approvals', ruleIds: [rule.id] });
+  approveArtifact(p, revised.id, { approver: 'Owner' });
+  assert.equal(revised.status, 'approved');
+});
+
 test('HTTP workflow creates a project and decision', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-http-test-'));
   const previousFile = process.env.STUDIO_DATA_FILE;
@@ -71,6 +93,13 @@ test('HTTP workflow creates a project and decision', async () => {
     });
     assert.equal(createdResponse.status, 201);
     const project = await createdResponse.json();
+    const post = (route, body) => fetch(`${base}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const sourceResponse = await post(`/api/projects/${project.id}/sources`, { label: 'Interview', content: 'Reviewer approves' });
+    assert.equal(sourceResponse.status, 201);
+    const source = await sourceResponse.json();
+    const ruleResponse = await post(`/api/projects/${project.id}/rules`, { title: 'Review rule', statement: 'Reviewer approves', sourceIds: [source.id], acceptanceExamples: ['Given submitted, when approved, then done'] });
+    assert.equal(ruleResponse.status, 201);
+    const rule = await ruleResponse.json();
     const decisionResponse = await fetch(`${base}/api/projects/${project.id}/decisions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question: 'Who approves quotes?', owner: 'Product' })
@@ -78,9 +107,8 @@ test('HTTP workflow creates a project and decision', async () => {
     assert.equal(decisionResponse.status, 201);
     const decision = await decisionResponse.json();
     assert.equal(decision.status, 'open');
-    const post = (route, body) => fetch(`${base}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const shape = await (await post(`/api/projects/${project.id}/artifacts`, { type: 'shape', sourceRef: 'Original brief', content: 'Journey and states' })).json();
-    const spec = await (await post(`/api/projects/${project.id}/artifacts`, { type: 'spec', sourceRef: 'Shape v1', content: 'Rule and acceptance example' })).json();
+    const spec = await (await post(`/api/projects/${project.id}/artifacts`, { type: 'spec', sourceRef: 'Shape v1', content: 'Rule and acceptance example', ruleIds: [rule.id] })).json();
     const earlyApproval = await post(`/api/projects/${project.id}/artifacts/${spec.id}/approve`, { approver: 'Reviewer' });
     assert.equal(earlyApproval.status, 409);
     assert.equal((await post(`/api/projects/${project.id}/artifacts/${shape.id}/approve`, { approver: 'Reviewer' })).status, 200);
@@ -92,6 +120,11 @@ test('HTTP workflow creates a project and decision', async () => {
     const approval = await post(`/api/projects/${project.id}/artifacts/${spec.id}/approve`, { approver: 'Reviewer' });
     assert.equal(approval.status, 200);
     assert.equal((await approval.json()).approval.digest.length, 64);
+    const proposalResponse = await post(`/api/projects/${project.id}/rules/${rule.id}/changes`, { title: 'Revised rule', statement: 'Two reviewers approve', sourceIds: [source.id], acceptanceExamples: ['Given submitted, when two approve, then done'], reason: 'Proposed adjustment', requestedBy: 'Owner' });
+    assert.equal(proposalResponse.status, 201);
+    const proposal = await proposalResponse.json();
+    assert.equal(proposal.impact.specLinked, true);
+    assert.equal((await post(`/api/projects/${project.id}/changes/${proposal.id}/review`, { reviewer: 'Owner', decision: 'rejected' })).status, 200);
     assert.equal((await post(`/api/projects/${project.id}/stage`, { stage: 'Build' })).status, 200);
     await post(`/api/projects/${project.id}/decisions`, { question: 'New policy?', owner: 'Owner' });
     assert.equal((await post(`/api/projects/${project.id}/stage`, { stage: 'Verify' })).status, 409);
