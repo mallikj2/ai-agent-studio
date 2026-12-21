@@ -1,7 +1,9 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange } = require('./lib');
+const { extractDocument } = require('./document');
 
 const root = __dirname;
 const store = createStore(process.env.STUDIO_DATA_FILE || path.join(root, 'data', 'studio.json'));
@@ -13,13 +15,15 @@ function respond(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-async function bodyOf(req) {
-  let text = '';
+async function bodyOf(req, limit = 25000) {
+  const chunks = [];
+  let size = 0;
   for await (const chunk of req) {
-    text += chunk;
-    if (text.length > 25000) throw Object.assign(new Error('Request too large'), { status: 413 });
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error('Request too large'), { status: 413 });
+    chunks.push(chunk);
   }
-  try { return JSON.parse(text || '{}'); }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
   catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
 }
 
@@ -35,8 +39,29 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/state') return respond(res, 200, { ...store.read(), stages: STAGES });
     if (req.method === 'POST' && url.pathname === '/api/projects') {
-      const body = await bodyOf(req);
-      return respond(res, 201, store.update(state => createProject(state, body)));
+      const body = await bodyOf(req, 7 * 1024 * 1024);
+      const document = body.document ? await extractDocument(body.document) : null;
+      if (!document) return respond(res, 201, store.update(state => createProject(state, body)));
+      const file = `${crypto.randomUUID()}${document.extension}`;
+      const directory = path.join(path.dirname(process.env.STUDIO_DATA_FILE || path.join(root, 'data', 'studio.json')), 'uploads');
+      // Validate all project fields before writing the original file.
+      createProject(store.read(), body, { ...document, file });
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, file), document.bytes, { flag: 'wx', mode: 0o600 });
+      try { return respond(res, 201, store.update(state => createProject(state, body, { ...document, file }))); }
+      catch (error) { fs.unlinkSync(path.join(directory, file)); throw error; }
+    }
+    if (segments[0] === 'api' && segments[1] === 'projects' && segments[3] === 'sources' && segments[5] === 'file' && segments.length === 6 && req.method === 'GET') {
+      const project = getProject(store.read(), segments[2]);
+      if (project.deletedAt) throw Object.assign(new Error('Restore this project to view its document'), { status: 409 });
+      const source = project.sources.find(item => item.id === segments[4] && item.kind === 'document');
+      if (!source || !/^[a-f0-9-]{36}\.(pdf|doc|docx)$/.test(source.file || '')) throw Object.assign(new Error('Document not found'), { status: 404 });
+      const directory = path.join(path.dirname(process.env.STUDIO_DATA_FILE || path.join(root, 'data', 'studio.json')), 'uploads');
+      const filepath = path.join(directory, source.file);
+      if (!fs.existsSync(filepath)) throw Object.assign(new Error('Original document is missing'), { status: 404 });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="document${path.extname(source.file)}"; filename*=UTF-8''${encodeURIComponent(source.label)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+      fs.createReadStream(filepath).pipe(res);
+      return;
     }
     if (segments[0] === 'api' && segments[1] === 'projects' && segments.length === 3 && req.method === 'DELETE') {
       return respond(res, 200, store.update(state => {
