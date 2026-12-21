@@ -4,7 +4,7 @@ const path = require('node:path');
 const { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision } = require('./lib');
 
 const root = __dirname;
-const store = createStore(path.join(root, 'data', 'studio.json'));
+const store = createStore(process.env.STUDIO_DATA_FILE || path.join(root, 'data', 'studio.json'));
 const port = Number(process.env.STUDIO_PORT || 4173);
 const staticFiles = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
 
