@@ -49,6 +49,17 @@ test('HTTP workflow creates a project and decision', async () => {
     });
     assert.equal(decisionResponse.status, 201);
     assert.equal((await decisionResponse.json()).status, 'open');
+    const deletedResponse = await fetch(`${base}/api/projects/${project.id}`, { method: 'DELETE' });
+    assert.equal(deletedResponse.status, 200);
+    assert.ok((await deletedResponse.json()).deletedAt);
+    const blockedResponse = await fetch(`${base}/api/projects/${project.id}/stage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: 'Spec' })
+    });
+    assert.equal(blockedResponse.status, 409);
+    const restoredResponse = await fetch(`${base}/api/projects/${project.id}/restore`, { method: 'POST' });
+    assert.equal(restoredResponse.status, 200);
+    assert.equal((await restoredResponse.json()).deletedAt, undefined);
+    assert.equal((await (await fetch(`${base}/api/state`)).json()).projects[0].deletedAt, undefined);
   } finally {
     await new Promise(resolve => server.close(resolve));
     if (previousFile === undefined) delete process.env.STUDIO_DATA_FILE;
