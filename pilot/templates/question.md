@@ -1,0 +1,15 @@
+---
+id: Q-000
+type: question
+title: <the question in one line>
+version: 1
+lifecycle: recorded
+status: open          # open | answered
+blocking: true        # true if a milestone cannot be approved without the answer
+owner: <who must answer>
+consequence: <what changes depending on the answer>
+default: <proposed default if unanswered, or none>
+links:
+  - blocks: MS-000
+---
+Question as it will be sent, in plain business language.
