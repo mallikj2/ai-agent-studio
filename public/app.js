@@ -72,7 +72,8 @@ function renderProject() {
   document.querySelectorAll('.answer-form').forEach(form => bindForm(form, `/api/projects/${p.id}/decisions/${form.dataset.decision}`, 'Decision recorded', f => ({ answer: f.elements.namedItem('answer').value }), 'PATCH'));
 }
 function bindForm(selector, url, success, payload, method = 'POST') {
-  document.querySelector(selector).onsubmit = async event => {
+  const form = typeof selector === 'string' ? document.querySelector(selector) : selector;
+  form.onsubmit = async event => {
     event.preventDefault();
     try { await api(url, { method, body: payload(event.currentTarget) }); await refresh(); notify(success); }
     catch (error) { notify(error.message, true); }
