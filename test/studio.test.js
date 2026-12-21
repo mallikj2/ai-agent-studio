@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStore, createProject, addRequirement, addDecision, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange } = require('../lib');
+const { createStore, createProject, addRequirement, addDecision, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange, addEvidence, evidenceCurrent } = require('../lib');
 
 test('project data persists and requirements retain versions', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-test-'));
@@ -90,6 +90,29 @@ test('source-linked rule change needs review and a new Spec version', () => {
   assert.equal(revised.status, 'approved');
 });
 
+test('acceptance observation pins inputs, remains historical, and cannot bypass review', () => {
+  const state = { archetypes: [{ id: 'a' }], projects: [] };
+  const p = createProject(state, { name: 'P', brief: 'Quote revisions', archetypeIds: ['a'] });
+  const rule = addRule(p, { title: 'Approved revision', statement: 'Send only approved revisions', sourceIds: [p.sources[0].id], acceptanceExamples: ['Given a revised quote, sending needs approval'] });
+  assert.throws(() => addEvidence(p, { ruleId: rule.id }), /Review the latest Spec/);
+  const shape = addArtifact(p, { type: 'shape', sourceRef: 'Brief', content: 'Quote flow' });
+  approveArtifact(p, shape.id, { approver: 'Owner' });
+  const spec = addArtifact(p, { type: 'spec', sourceRef: 'Shape v1', content: 'Quote rule', ruleIds: [rule.id] });
+  approveArtifact(p, spec.id, { approver: 'Owner' });
+  const entry = { ruleId: rule.id, exampleIndex: 0, result: 'failed', method: 'Manual scenario', observed: 'Revision 3 sent without approval', reference: 'test-log-1', recordedBy: 'Tester' };
+  assert.throws(() => addEvidence(p, { ...entry, exampleIndex: 1 }), /valid acceptance example/);
+  assert.throws(() => addEvidence(p, { ...entry, result: 'success' }), /Choose passed/);
+  const observation = addEvidence(p, entry);
+  assert.equal(evidenceCurrent(p, observation), true);
+  assert.equal(spec.status, 'approved'); // Evidence does not grant or revoke review.
+  const change = proposeChange(p, rule.id, { title: 'New rule', statement: 'Two approvals', sourceIds: [p.sources[0].id], acceptanceExamples: ['Given submitted, require two approvals'], reason: 'Policy', requestedBy: 'Owner' });
+  reviewChange(p, change.id, { reviewer: 'Owner', decision: 'approved' });
+  assert.equal(evidenceCurrent(p, observation), false);
+  assert.equal(observation.example, 'Given a revised quote, sending needs approval');
+  assert.equal(observation.ruleVersion, 1);
+  assert.equal(p.evidence.length, 1);
+});
+
 test('HTTP workflow creates a project and decision', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-http-test-'));
   const previousFile = process.env.STUDIO_DATA_FILE;
@@ -138,6 +161,13 @@ test('HTTP workflow creates a project and decision', async () => {
     const approval = await post(`/api/projects/${project.id}/artifacts/${spec.id}/approve`, { approver: 'Reviewer' });
     assert.equal(approval.status, 200);
     assert.equal((await approval.json()).approval.digest.length, 64);
+    const evidenceRoute = `/api/projects/${project.id}/evidence`;
+    const evidenceBody = { ruleId: rule.id, exampleIndex: 0, result: 'passed', method: 'Manual browser', observed: 'Approval shown', recordedBy: 'Tester' };
+    assert.equal((await post(evidenceRoute, { ...evidenceBody, ruleId: 'missing' })).status, 400);
+    assert.equal((await post(evidenceRoute, evidenceBody)).status, 201);
+    let observedState = await (await fetch(`${base}/api/state`)).json();
+    assert.equal(observedState.projects[0].evidence[0].current, true);
+    assert.equal(createStore(process.env.STUDIO_DATA_FILE).read().projects[0].evidence[0].current, undefined);
     const proposalResponse = await post(`/api/projects/${project.id}/rules/${rule.id}/changes`, { title: 'Revised rule', statement: 'Two reviewers approve', sourceIds: [source.id], acceptanceExamples: ['Given submitted, when two approve, then done'], reason: 'Proposed adjustment', requestedBy: 'Owner' });
     assert.equal(proposalResponse.status, 201);
     const proposal = await proposalResponse.json();
@@ -148,6 +178,7 @@ test('HTTP workflow creates a project and decision', async () => {
     assert.equal((await post(`/api/projects/${project.id}/stage`, { stage: 'Verify' })).status, 409);
     const snapshot = await (await fetch(`${base}/api/state`)).json();
     assert.equal(snapshot.projects[0].artifacts.at(-1).status, 'stale');
+    assert.equal(snapshot.projects[0].evidence[0].current, false);
     const deletedResponse = await fetch(`${base}/api/projects/${project.id}`, { method: 'DELETE' });
     assert.equal(deletedResponse.status, 200);
     assert.ok((await deletedResponse.json()).deletedAt);
