@@ -1,6 +1,6 @@
 # Pilot charter (template)
 
-Fill this in before any agent is run. Keep real client material out of this public repository: store the pilot project folder privately (`pilot/projects/` is git-ignored).
+Fill this in before any agent is run. Keep real project material out of the studio code repository: store the pilot project folder privately (`pilot/projects/` is git-ignored).
 
 ## 1. Brief
 - Source (file or description), and who anonymized it:

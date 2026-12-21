@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { parseArtifact, checkArtifacts, loadDirectory, formatMatrix } = require('./trace');
 
@@ -76,4 +77,14 @@ test('approved criterion needs a parent pin and latest active evidence uses nume
   const result = checkArtifacts([approvedReq(), ac(), evidence999, evidence1000]);
   assert.equal(result.matrix[0].evidence, 'EV-1000');
   assert.equal(result.matrix[0].status, 'reported pass');
+});
+
+test('template front matter keeps guidance out of scalar values', () => {
+  const template = name => parseArtifact(fs.readFileSync(path.join(__dirname, '..', 'templates', `${name}.md`), 'utf8'), `${name}.md`).meta;
+  assert.equal(template('criterion').parent_version, 1);
+  assert.equal(template('decision').kind, 'assumption');
+  assert.equal(template('evidence').criterion_version, 1);
+  assert.equal(template('evidence').result, 'passed');
+  assert.equal(template('question').blocking, true);
+  assert.equal(template('source').provenance, 'client-stated');
 });
