@@ -1,6 +1,6 @@
 # AI Agent Studio
 
-A local, human-supervised foundation for turning a project brief into a traceable delivery plan. This is a **manual pilot UI**, not an autonomous coding agent or a production delivery platform.
+A local, human-supervised foundation for turning a project brief into a traceable delivery plan. This is an **exploratory manual pilot UI**, not an autonomous coding agent or a production delivery platform. The [v2 combined design draft](docs/DESIGN_DRAFT.md) is the current product direction; existing UI features do not imply that the Level 1 pilot has been validated.
 
 ## Run locally
 
@@ -36,7 +36,9 @@ Run checks with `npm test`.
 - Existing data migrates on restart. A one-time `data/studio.json.pre-v3.bak` backup is made before migration. Old generic snapshots remain available as legacy notes.
 - The design draft is the source for the larger vision. This repository starts deliberately with the project ledger and review surface.
 
-## Planned next slices
+## Design direction and next work
 
-The [synthetic VRIKSHA pilot](docs/PILOT_VRIKSHA_2026-12-20.md) informed this slice. Next: an authenticated and role-bound review, independently reviewable acceptance baseline and verification, more complete change impact, and bounded Codex task execution. See the GitHub Project for implementation tasks.
+The [v2 combined design draft](docs/DESIGN_DRAFT.md) supersedes v1 for product scope and pilot sequencing. Its companion source record, `AI_AGENT_STUDIO_DESIGN_update.md`, governs schema, format, and stage-graph details where they conflict; that record is not included in this repository. The draft's Section 12 limits Level 1 work to pilot materials: Markdown templates, role prompts, and small ID/trace-matrix scripts. The current UI predates that boundary and remains an exploratory artifact; do not treat it as authorization for more studio application features or real client use.
+
+The next design task is a pilot charter with an anonymized real brief, baseline comparison, measurable success and stop criteria, time/usage ceiling, four-field outcome note when relevant, role/Critic assignments, expected artifacts, and review rubric. The first proposed pilot deliverable is a proposal generator, followed by one verified milestone. The [synthetic VRIKSHA walkthrough](docs/PILOT_VRIKSHA_2026-12-20.md) remains historical evidence about the earlier UI, not the new pilot charter. Existing GitHub issues describe candidate work and should be reprioritized against v2 before further implementation.
 
