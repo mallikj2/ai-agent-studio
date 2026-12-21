@@ -13,12 +13,27 @@ const DEFAULT_ARCHETYPES = [
 ];
 
 function initialState() {
-  return { schemaVersion: 1, archetypes: DEFAULT_ARCHETYPES.map(name => ({ id: crypto.randomUUID(), name, status: 'candidate' })), projects: [] };
+  return { schemaVersion: 2, archetypes: DEFAULT_ARCHETYPES.map(name => ({ id: crypto.randomUUID(), name, status: 'candidate' })), projects: [] };
 }
 
 function createStore(file) {
   let state;
-  if (fs.existsSync(file)) state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (fs.existsSync(file)) {
+    state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (state.schemaVersion < 2) {
+      for (const project of state.projects) {
+        project.artifacts ||= [];
+        project.primaryArchetypeId ||= project.archetypeIds[0];
+        for (const decision of project.decisions) {
+          decision.blocking ??= true;
+          decision.history ||= [];
+          if (decision.status === 'answered') decision.status = 'assumption';
+        }
+      }
+      state.schemaVersion = 2;
+      save();
+    }
+  }
   else { state = initialState(); save(); }
 
   function save() {
@@ -58,12 +73,15 @@ function createProject(state, body) {
   if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === 'string' && state.archetypes.some(a => a.id === id))) {
     throw Object.assign(new Error('Select at least one valid archetype'), { status: 400 });
   }
+  if (body.primaryArchetypeId !== undefined && !ids.includes(body.primaryArchetypeId)) {
+    throw Object.assign(new Error('Primary archetype must be selected'), { status: 400 });
+  }
   const now = new Date().toISOString();
   const project = {
-    id: crypto.randomUUID(), name, brief, archetypeIds: [...new Set(ids)],
+    id: crypto.randomUUID(), name, brief, archetypeIds: [...new Set(ids)], primaryArchetypeId: body.primaryArchetypeId && ids.includes(body.primaryArchetypeId) ? body.primaryArchetypeId : ids[0],
     outcome: cleanText(body.outcome || '', 'Outcome', 2000, false),
     baseline: cleanText(body.baseline || '', 'Baseline', 2000, false) || 'Unknown',
-    stage: STAGES[0], requirements: [], decisions: [], createdAt: now, updatedAt: now
+    stage: STAGES[0], requirements: [], artifacts: [], decisions: [], createdAt: now, updatedAt: now
   };
   state.projects.unshift(project);
   return project;
@@ -73,6 +91,7 @@ function addRequirement(project, body) {
   const text = cleanText(body.text, 'Requirement');
   const requirement = { id: crypto.randomUUID(), version: project.requirements.length + 1, text, createdAt: new Date().toISOString() };
   project.requirements.push(requirement);
+  markSpecStale(project);
   project.updatedAt = requirement.createdAt;
   return requirement;
 }
@@ -81,11 +100,67 @@ function addDecision(project, body) {
   const question = cleanText(body.question, 'Question', 2000);
   const owner = cleanText(body.owner, 'Owner', 120);
   const consequence = cleanText(body.consequence || '', 'Consequence', 2000, false);
-  const decision = { id: crypto.randomUUID(), question, owner, consequence, answer: '', status: 'open', createdAt: new Date().toISOString() };
+  const decision = { id: crypto.randomUUID(), question, owner, consequence, blocking: body.blocking !== false, answer: '', status: 'open', history: [], createdAt: new Date().toISOString() };
   project.decisions.push(decision);
+  markSpecStale(project);
   project.updatedAt = decision.createdAt;
   return decision;
 }
 
-module.exports = { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision };
+function latestArtifact(project, type) {
+  return (project.artifacts || []).filter(a => a.type === type).at(-1);
+}
+
+function markSpecStale(project) {
+  const spec = latestArtifact(project, 'spec');
+  if (spec?.status === 'approved') spec.status = 'stale';
+}
+
+function blockers(project) {
+  return project.decisions.filter(d => d.blocking !== false && d.status !== 'confirmed');
+}
+
+function addArtifact(project, body) {
+  if (!['shape', 'spec'].includes(body.type)) throw Object.assign(new Error('Invalid artifact type'), { status: 400 });
+  const content = cleanText(body.content, 'Content', 15000);
+  const sourceRef = cleanText(body.sourceRef, 'Source reference', 500);
+  const now = new Date().toISOString();
+  const artifact = { id: crypto.randomUUID(), type: body.type, version: (latestArtifact(project, body.type)?.version || 0) + 1, content, sourceRef, status: 'draft', createdAt: now };
+  (project.artifacts ||= []).push(artifact);
+  if (body.type === 'shape') markSpecStale(project);
+  project.updatedAt = now;
+  return artifact;
+}
+
+function approveArtifact(project, id, body) {
+  const artifact = (project.artifacts || []).find(a => a.id === id);
+  if (!artifact) throw Object.assign(new Error('Artifact not found'), { status: 404 });
+  if (latestArtifact(project, artifact.type)?.id !== id) throw Object.assign(new Error('Only the latest version can be approved'), { status: 409 });
+  if (artifact.status === 'approved') throw Object.assign(new Error('Already approved'), { status: 409 });
+  if (artifact.type === 'spec') {
+    if (latestArtifact(project, 'shape')?.status !== 'approved') throw Object.assign(new Error('Approve the latest Shape draft first'), { status: 409 });
+    if (blockers(project).length) throw Object.assign(new Error(`${blockers(project).length} blocking decision(s) need confirmation`), { status: 409 });
+  }
+  const approver = cleanText(body.approver, 'Reviewer', 120);
+  artifact.status = 'approved';
+  artifact.approval = { reviewer: approver, at: new Date().toISOString(), digest: crypto.createHash('sha256').update(artifact.content).digest('hex') };
+  project.updatedAt = artifact.approval.at;
+  return artifact;
+}
+
+function recordDecision(project, id, body) {
+  const decision = project.decisions.find(d => d.id === id);
+  if (!decision) throw Object.assign(new Error('Decision not found'), { status: 404 });
+  if (!['assumption', 'confirmed'].includes(body.status)) throw Object.assign(new Error('Choose assumption or confirmed'), { status: 400 });
+  const answer = cleanText(body.answer, 'Answer', 4000);
+  const answeredBy = cleanText(body.answeredBy, 'Answered by', 120);
+  const at = new Date().toISOString();
+  (decision.history ||= []).push({ status: decision.status, answer: decision.answer, answeredBy: decision.answeredBy || '', at: decision.answeredAt || decision.createdAt });
+  Object.assign(decision, { answer, answeredBy, status: body.status, answeredAt: at });
+  markSpecStale(project);
+  project.updatedAt = at;
+  return decision;
+}
+
+module.exports = { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision };
 
