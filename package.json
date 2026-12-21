@@ -5,6 +5,8 @@
   "description": "Local, human-supervised project studio foundation",
   "scripts": {
     "start": "node server.js",
+    "pilot:import": "node pilot/scripts/split-agent-output.js",
+    "pilot:trace": "node pilot/scripts/trace.js",
     "test": "node --test"
   },
   "engines": { "node": ">=22.3" },
