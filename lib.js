@@ -98,7 +98,7 @@ function createProject(state, body, documentSource = null) {
       ...(typedBrief ? [{ id: crypto.randomUUID(), label: 'Original brief', kind: 'brief', content: typedBrief, createdAt: now }] : []),
       ...(documentSource ? [{ id: crypto.randomUUID(), label: documentSource.name, kind: 'document', content: documentSource.text,
         file: documentSource.file, sha256: documentSource.sha256, createdAt: now }] : [])
-    ], rules: [], changeRequests: [],
+    ], rules: [], changeRequests: [], evidence: [],
     createdAt: now, updatedAt: now
   };
   state.projects.unshift(project);
@@ -247,5 +247,36 @@ function reviewChange(project, changeId, body) {
   return change;
 }
 
-module.exports = { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange };
+function evidenceCurrent(project, item) {
+  const spec = latestArtifact(project, 'spec');
+  const rule = (project.rules || []).find(r => r.id === item.ruleId);
+  return spec?.id === item.specId && spec.status === 'approved' &&
+    rule?.version === item.ruleVersion && spec.ruleVersions?.[rule.id] === rule.version &&
+    rule.acceptanceExamples[item.exampleIndex] === item.example;
+}
+
+function addEvidence(project, body) {
+  const spec = latestArtifact(project, 'spec');
+  if (spec?.status !== 'approved') throw Object.assign(new Error('Review the latest Spec before recording acceptance observations'), { status: 409 });
+  const rule = (project.rules || []).find(r => r.id === body.ruleId && spec.ruleIds?.includes(r.id));
+  if (!rule || spec.ruleVersions?.[rule.id] !== rule.version) throw Object.assign(new Error('Choose a rule linked to the current Spec'), { status: 400 });
+  if (!Number.isInteger(body.exampleIndex) || body.exampleIndex < 0 || body.exampleIndex >= rule.acceptanceExamples.length) {
+    throw Object.assign(new Error('Choose a valid acceptance example'), { status: 400 });
+  }
+  if (!['passed', 'failed', 'not_run'].includes(body.result)) throw Object.assign(new Error('Choose passed, failed, or not run'), { status: 400 });
+  const at = new Date().toISOString();
+  const item = {
+    id: crypto.randomUUID(), specId: spec.id, specVersion: spec.version, ruleId: rule.id, ruleCode: rule.code,
+    ruleVersion: rule.version, exampleIndex: body.exampleIndex, example: rule.acceptanceExamples[body.exampleIndex],
+    result: body.result, method: cleanText(body.method, 'Verification method', 500),
+    observed: cleanText(body.observed, 'Observed result', 4000),
+    reference: cleanText(body.reference || '', 'Evidence reference', 1000, false),
+    recordedBy: cleanText(body.recordedBy, 'Recorded by', 120), at
+  };
+  (project.evidence ||= []).push(item);
+  project.updatedAt = at;
+  return item;
+}
+
+module.exports = { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange, addEvidence, evidenceCurrent };
 

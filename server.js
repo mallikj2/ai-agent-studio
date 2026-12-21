@@ -2,7 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange } = require('./lib');
+const { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision, addSource, addRule, proposeChange, reviewChange, addEvidence, evidenceCurrent } = require('./lib');
 const { extractDocument } = require('./document');
 
 const root = __dirname;
@@ -37,7 +37,10 @@ const server = http.createServer(async (req, res) => {
       fs.createReadStream(path.join(root, 'public', file)).pipe(res);
       return;
     }
-    if (req.method === 'GET' && url.pathname === '/api/state') return respond(res, 200, { ...store.read(), stages: STAGES });
+    if (req.method === 'GET' && url.pathname === '/api/state') {
+      const state = store.read();
+      return respond(res, 200, { ...state, projects: state.projects.map(project => ({ ...project, evidence: (project.evidence || []).map(item => ({ ...item, current: !!evidenceCurrent(project, item) })) })), stages: STAGES });
+    }
     if (req.method === 'POST' && url.pathname === '/api/projects') {
       const body = await bodyOf(req, 7 * 1024 * 1024);
       const document = body.document ? await extractDocument(body.document) : null;
@@ -99,6 +102,7 @@ const server = http.createServer(async (req, res) => {
       if (segments[3] === 'decisions') return respond(res, 201, store.update(state => addDecision(getProject(state, id), body)));
       if (segments[3] === 'sources') return respond(res, 201, store.update(state => addSource(getProject(state, id), body)));
       if (segments[3] === 'rules') return respond(res, 201, store.update(state => addRule(getProject(state, id), body)));
+      if (segments[3] === 'evidence') return respond(res, 201, store.update(state => addEvidence(getProject(state, id), body)));
       if (segments[3] === 'artifacts') return respond(res, 201, store.update(state => addArtifact(getProject(state, id), body)));
       if (segments[3] === 'stage') return respond(res, 200, store.update(state => {
         const project = getProject(state, id);
