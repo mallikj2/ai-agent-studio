@@ -26,9 +26,33 @@ async function bodyOf(req, limit = 25000) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
   catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
 }
+const allowedHostnames = new Set(['127.0.0.1', 'localhost', '[::1]']);
+// The studio has no login, so the only protection against other web pages is the browser's same-origin
+// rules. Reject unexpected Host headers (DNS rebinding), foreign Origins (cross-site writes), and bodies
+// that are not declared as JSON (cross-site "simple" requests that skip the CORS preflight).
+function guardRequest(req) {
+  const host = req.headers.host || '';
+  let parsedHost;
+  try { parsedHost = new URL(`http://${host}`); } catch { /* rejected below */ }
+  if (!parsedHost || !allowedHostnames.has(parsedHost.hostname) || parsedHost.host.toLowerCase() !== host.toLowerCase() ||
+      parsedHost.pathname !== '/' || parsedHost.username || parsedHost.password || parsedHost.search || parsedHost.hash) {
+    throw Object.assign(new Error('Forbidden host'), { status: 403 });
+  }
+  if (req.headers.origin !== undefined) {
+    let origin;
+    try { origin = new URL(req.headers.origin); } catch { /* rejected below */ }
+    if (!origin || origin.protocol !== 'http:' || origin.host.toLowerCase() !== host.toLowerCase() ||
+        origin.origin !== req.headers.origin) throw Object.assign(new Error('Forbidden origin'), { status: 403 });
+  }
+  const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+  if (['POST', 'PATCH', 'PUT'].includes(req.method) && hasBody && !/^application\/json\s*(;|$)/i.test(req.headers['content-type'] || '')) {
+    throw Object.assign(new Error('Content-Type must be application/json'), { status: 415 });
+  }
+}
 
 const server = http.createServer(async (req, res) => {
   try {
+    guardRequest(req);
     const url = new URL(req.url, 'http://127.0.0.1');
     const segments = url.pathname.split('/').filter(Boolean);
     if (req.method === 'GET' && staticFiles[url.pathname]) {

@@ -30,7 +30,7 @@ Run checks with `npm test`.
 ## Current limits
 
 - No LLM calls, Codex integration, autonomous work, authenticated approval, deployment, or real test evidence yet. A reviewer name is a local record, not an identity check.
-- One trusted local operator. Do not place sensitive client data in this pilot.
+- One trusted local operator. Do not place sensitive client data in this pilot. The server rejects unexpected `Host` and `Origin` headers and non-JSON write bodies to reduce cross-site browser access. There is still no login or protection against a malicious local process.
 - The original brief and added source notes can be linked to structured rules. Shape/Spec source references remain free text. Change impact currently identifies the linked Spec and stage; design, code, tests and schedule effects still require manual review.
 - Acceptance observations are local, self-reported records. Evidence references are text only; the app does not capture files, run tests, authenticate the recorder, or independently verify a result. Existing projects acquire an empty observation list when used; their historical records are preserved.
 - Existing data migrates on restart. A one-time `data/studio.json.pre-v3.bak` backup is made before migration. Old generic snapshots remain available as legacy notes.
