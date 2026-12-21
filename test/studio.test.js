@@ -29,6 +29,9 @@ test('unknown archetype cannot be selected', () => {
 });
 
 test('HTTP workflow creates a project and decision', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-http-test-'));
+  const previousFile = process.env.STUDIO_DATA_FILE;
+  process.env.STUDIO_DATA_FILE = path.join(directory, 'studio.json');
   const server = require('../server');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -46,6 +49,11 @@ test('HTTP workflow creates a project and decision', async () => {
     });
     assert.equal(decisionResponse.status, 201);
     assert.equal((await decisionResponse.json()).status, 'open');
-  } finally { await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    if (previousFile === undefined) delete process.env.STUDIO_DATA_FILE;
+    else process.env.STUDIO_DATA_FILE = previousFile;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
