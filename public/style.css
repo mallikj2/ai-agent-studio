@@ -2,4 +2,6 @@
 .list-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.list-heading h2{margin:0 0 12px}.project-open{border:0;background:transparent;text-align:left;flex:1;min-width:0;cursor:pointer;color:inherit;padding:0;font:inherit}.project-open:hover strong{color:#0b7869}.project-row:hover{background:#fbfffd}
 .gate{margin-bottom:22px;font-weight:650}.pill.neutral{background:#f0f1ed;color:#64736c}.review-note{font-size:11px;color:#607d71;border-left:2px solid #76b8a2;padding-left:10px}.artifact-form{border-top:1px solid #e7eeea;margin-top:18px;padding-top:8px}.answer-form{border:1px solid #e9efec;background:#fbfdfb;padding:11px;border-radius:9px;margin-top:12px}.answer-form .field{margin:8px 0}.answer-form .button{margin-top:8px}
 .stage-list span.paused{background:#fff0d8;color:#8a5b13}
+fieldset{border:1px solid #dfeae5;border-radius:9px;margin:15px 0;padding:12px}legend{color:#3b5a51;font-size:13px;font-weight:700;padding:0 5px}fieldset .choice{margin:7px 0}ul{padding-left:22px;line-height:1.5;color:#4e665d}.record ul{margin:8px 0}.change-review-form{flex-wrap:wrap}.change-review-form .field{min-width:140px}#impact-preview{margin:12px 0}
+.change-delta{border:1px solid #e2e9e6;border-radius:8px;padding:10px;margin:10px 0;background:#fbfdfb}.change-delta p{margin:5px 0}.change-delta small{line-height:1.5;color:#637a70}
 
