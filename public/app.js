@@ -2,6 +2,7 @@ const content = document.querySelector('#content');
 let state;
 let view = 'overview';
 let selectedId = null;
+let showTrash = false;
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 function notify(message, error = false) {
@@ -29,12 +30,20 @@ function render() {
   renderProject();
 }
 function renderOverview() {
-  const open = state.projects.reduce((sum, p) => sum + p.decisions.filter(d => d.status === 'open').length, 0);
+  const active = state.projects.filter(p => !p.deletedAt);
+  const trashed = state.projects.filter(p => p.deletedAt);
+  const open = active.reduce((sum, p) => sum + p.decisions.filter(d => d.status === 'open').length, 0);
+  const visible = showTrash ? trashed : active;
   content.innerHTML = heading('Your workspace', 'Project overview', 'Track what has been agreed, what is open, and what comes next.', '<button class="button" id="create-top">+ New project</button>') +
-    `<div class="cards"><div class="card"><strong>${state.projects.length}</strong><span>Projects</span></div><div class="card"><strong>${open}</strong><span>Open decisions</span></div><div class="card"><strong>${state.archetypes.length}</strong><span>Archetype presets</span></div></div>` +
-    `<div class="panel"><h2>Projects</h2>${state.projects.length ? state.projects.map(p => `<button class="project-row" data-project="${p.id}"><span><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.brief.slice(0, 135))}</small></span><span class="pill">${escapeHtml(p.stage)}</span></button>`).join('') : '<div class="empty"><strong>Start with a project brief</strong>Choose a type, capture the goal, and make the first decisions visible.</div>'}</div>`;
+    `<div class="cards"><div class="card"><strong>${active.length}</strong><span>Active projects</span></div><div class="card"><strong>${open}</strong><span>Open decisions</span></div><div class="card"><strong>${state.archetypes.length}</strong><span>Archetype presets</span></div></div>` +
+    `<div class="panel"><div class="list-heading"><h2>${showTrash ? 'Trash' : 'Projects'}</h2><button class="button secondary small" id="toggle-trash">${showTrash ? ' Active projects' : `Trash (${trashed.length})`}</button></div>${visible.length ? visible.map(p => `<div class="project-row"><button class="project-open" data-project="${p.id}"><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.brief.slice(0, 135))}</small></button>${showTrash ? `<button class="button secondary small" data-restore="${p.id}">Restore</button>` : `<span class="pill">${escapeHtml(p.stage)}</span>`}</div>`).join('') : `<div class="empty"><strong>${showTrash ? 'Trash is empty' : 'Start with a project brief'}</strong>${showTrash ? 'Deleted projects can be restored here.' : 'Choose a type, capture the goal, and make the first decisions visible.'}</div>`}</div>`;
   document.querySelector('#create-top').onclick = () => navigate('new');
+  document.querySelector('#toggle-trash').onclick = () => { showTrash = !showTrash; render(); };
   document.querySelectorAll('[data-project]').forEach(button => button.onclick = () => navigate('project', button.dataset.project));
+  document.querySelectorAll('[data-restore]').forEach(button => button.onclick = async () => {
+    try { await api(`/api/projects/${button.dataset.restore}/restore`, { method: 'POST' }); await refresh(); notify('Project restored'); }
+    catch (error) { notify(error.message, true); }
+  });
 }
 function renderNew() {
   content.innerHTML = heading('Start here', 'New project', 'Capture the original idea first. The selected types can be combined and refined later.') +
@@ -60,12 +69,19 @@ function renderArchetypes() {
 function renderProject() {
   const p = state.projects.find(item => item.id === selectedId);
   if (!p) return navigate('overview');
+  if (p.deletedAt) { showTrash = true; return navigate('overview'); }
   const types = p.archetypeIds.map(id => state.archetypes.find(a => a.id === id)?.name).filter(Boolean);
-  content.innerHTML = `<button class="back" id="back"> All projects</button>` + heading('Project workspace', escapeHtml(p.name), `${escapeHtml(types.join(' � '))}`) +
+  content.innerHTML = `<button class="back" id="back"> All projects</button>` + heading('Project workspace', escapeHtml(p.name), `${escapeHtml(types.join(' � '))}`, '<button class="button secondary" id="delete-project">Delete project</button>') +
     `<div class="stage-list">${state.stages.map(s => `<span class="${p.stage === s ? 'current' : ''}">${escapeHtml(s)}</span>`).join('')}</div>` +
     `<div class="grid"><div><div class="panel"><h2>Source & outcome</h2><p>${escapeHtml(p.brief)}</p><p><strong>Intended outcome:</strong> ${escapeHtml(p.outcome || 'To clarify')}</p><p><strong>Baseline:</strong> ${escapeHtml(p.baseline)}</p></div><div class="panel"><h2>Requirement snapshots</h2><p class="muted">Each addition is kept as a numbered snapshot. Review the delta before treating it as approved scope.</p>${p.requirements.map(r => `<div class="record"><small>Version ${r.version} � ${new Date(r.createdAt).toLocaleString()}</small><p>${escapeHtml(r.text)}</p></div>`).join('') || '<p class="muted">No requirements recorded yet.</p>'}<form id="requirement-form"><label class="field">Add requirement snapshot<textarea name="text" required maxlength="10000" placeholder="State the behavior and any acceptance examples"></textarea></label><button class="button">Record snapshot</button></form></div></div>` +
     `<div><div class="panel"><h2>Current stage</h2><p class="tip">Stage changes are manual tracking only. Approval gates and evidence checks are planned.</p><form id="stage-form" class="inline-form"><label class="field">Stage<select name="stage">${state.stages.map(s => `<option ${s === p.stage ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}</select></label><button class="button secondary">Update</button></form></div><div class="panel"><h2>Decision inbox <span class="pill">${p.decisions.filter(d => d.status === 'open').length} open</span></h2>${p.decisions.map(d => `<div class="record"><strong>${escapeHtml(d.question)}</strong><p><small>Owner: ${escapeHtml(d.owner)}${d.consequence ? ` � Consequence: ${escapeHtml(d.consequence)}` : ''}</small></p>${d.status === 'open' ? `<form class="answer-form inline-form" data-decision="${d.id}"><label class="field">Answer<input name="answer" required maxlength="4000" placeholder="Record the decision"></label><button class="button small">Resolve</button></form>` : `<p class="answer">� ${escapeHtml(d.answer)}</p>`}</div>`).join('') || '<p class="muted">No questions yet.</p>'}<form id="decision-form"><label class="field">Open question<input name="question" required maxlength="2000" placeholder="What needs a human decision?"></label><div class="grid"><label class="field">Owner<input name="owner" required maxlength="120" placeholder="Product owner"></label><label class="field">Consequence<input name="consequence" maxlength="2000" placeholder="What does this block?"></label></div><button class="button secondary">Add question</button></form></div></div></div>`;
   document.querySelector('#back').onclick = () => navigate('overview');
+  const deleteButton = document.querySelector('#delete-project');
+  deleteButton.onclick = async () => {
+    if (!window.confirm(`Move "${p.name}" to Trash? You can restore it later.`)) return;
+    try { await api(`/api/projects/${p.id}`, { method: 'DELETE' }); showTrash = false; await refresh(); navigate('overview'); notify('Project moved to Trash'); }
+    catch (error) { notify(error.message, true); }
+  };
   bindForm('#requirement-form', `/api/projects/${p.id}/requirements`, 'Requirement snapshot recorded', f => ({ text: f.elements.namedItem('text').value }));
   bindForm('#decision-form', `/api/projects/${p.id}/decisions`, 'Decision question added', f => ({ question: f.elements.namedItem('question').value, owner: f.elements.namedItem('owner').value, consequence: f.elements.namedItem('consequence').value }));
   bindForm('#stage-form', `/api/projects/${p.id}/stage`, 'Stage updated', f => ({ stage: f.elements.namedItem('stage').value }));
