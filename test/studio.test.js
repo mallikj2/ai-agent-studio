@@ -28,6 +28,18 @@ test('unknown archetype cannot be selected', () => {
   assert.throws(() => createProject(state, { name: 'X', brief: 'Y', archetypeIds: ['missing'] }), /valid archetype/);
 });
 
+test('a document can supply the initial brief while retaining its source', () => {
+  const state = { archetypes: [{ id: 'a' }], projects: [] };
+  const project = createProject(state, { name: 'From document', brief: '', archetypeIds: ['a'] },
+    { name: 'requirements.doc', text: 'Customers can request a quote.', file: '12345678-1234-1234-1234-123456789abc.doc', sha256: 'digest' });
+  assert.equal(project.brief, 'Customers can request a quote.');
+  assert.equal(project.sources.length, 1);
+  assert.equal(project.sources[0].kind, 'document');
+  assert.equal(project.sources[0].file, '12345678-1234-1234-1234-123456789abc.doc');
+  assert.equal(project.sources[0].content, project.brief);
+  assert.throws(() => createProject(state, { name: 'Empty', brief: '', archetypeIds: ['a'] }), /brief or upload/);
+});
+
 test('v1 data migrates without turning legacy answers into confirmed policy', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-migrate-'));
   try {
@@ -87,6 +99,12 @@ test('HTTP workflow creates a project and decision', async () => {
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const state = await (await fetch(`${base}/api/state`)).json();
+    const invalidUpload = await fetch(`${base}/api/projects`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bad document', archetypeIds: [state.archetypes[1].id], document: { name: 'requirements.pdf', data: Buffer.from('not a PDF').toString('base64') } })
+    });
+    assert.equal(invalidUpload.status, 400);
+    assert.match((await invalidUpload.json()).error, /not a PDF/);
     const createdResponse = await fetch(`${base}/api/projects`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'Pilot', brief: 'Track leads', archetypeIds: [state.archetypes[1].id] })

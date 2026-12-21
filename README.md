@@ -4,9 +4,10 @@ A local, human-supervised foundation for turning a project brief into a traceabl
 
 ## Run locally
 
-Requires Node.js 20 or newer. No install step or paid API key is needed.
+Requires Node.js 22.3 or newer. Install the document parsers once; no paid API key is needed.
 
 ```sh
+npm install
 npm start
 ```
 
@@ -16,7 +17,7 @@ Run checks with `npm test`.
 
 ## First workflow
 
-1. Create a project from a brief. Select a primary archetype and optional additional archetypes. The choices are presets, not hard boundaries.
+1. Create a project from a typed brief, a PDF/Word requirements document, or both. Select a primary archetype and optional additional archetypes. The choices are presets, not hard boundaries. Uploaded files are limited to 5 MB; selectable document text is extracted, and the original is kept under `data/uploads/` for download from the project. Scanned PDFs need OCR first.
 2. Capture a business outcome and baseline, including an explicit unknown baseline when needed.
 3. Write typed Shape and Spec drafts with a source reference. Each type has its own version sequence. Earlier generic requirement snapshots remain readable as legacy notes.
 4. Add blocking questions with owners and consequences. Mark an answer as an assumption or a confirmed decision, and identify its human answerer.

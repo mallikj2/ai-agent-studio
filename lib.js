@@ -76,9 +76,11 @@ function getProject(state, id) {
   return project;
 }
 
-function createProject(state, body) {
+function createProject(state, body, documentSource = null) {
   const name = cleanText(body.name, 'Name', 120);
-  const brief = cleanText(body.brief, 'Brief');
+  const typedBrief = cleanText(body.brief || '', 'Brief', 10000, false);
+  if (!typedBrief && !documentSource) throw Object.assign(new Error('Enter a brief or upload a document'), { status: 400 });
+  const brief = typedBrief || documentSource.text.slice(0, 10000);
   const ids = body.archetypeIds;
   if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === 'string' && state.archetypes.some(a => a.id === id))) {
     throw Object.assign(new Error('Select at least one valid archetype'), { status: 400 });
@@ -92,7 +94,11 @@ function createProject(state, body) {
     outcome: cleanText(body.outcome || '', 'Outcome', 2000, false),
     baseline: cleanText(body.baseline || '', 'Baseline', 2000, false) || 'Unknown',
     stage: STAGES[0], requirements: [], artifacts: [], decisions: [],
-    sources: [{ id: crypto.randomUUID(), label: 'Original brief', kind: 'brief', content: brief, createdAt: now }], rules: [], changeRequests: [],
+    sources: [
+      ...(typedBrief ? [{ id: crypto.randomUUID(), label: 'Original brief', kind: 'brief', content: typedBrief, createdAt: now }] : []),
+      ...(documentSource ? [{ id: crypto.randomUUID(), label: documentSource.name, kind: 'document', content: documentSource.text,
+        file: documentSource.file, sha256: documentSource.sha256, createdAt: now }] : [])
+    ], rules: [], changeRequests: [],
     createdAt: now, updatedAt: now
   };
   state.projects.unshift(project);

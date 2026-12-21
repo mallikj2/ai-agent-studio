@@ -23,6 +23,15 @@ async function refresh() { state = await api('/api/state'); render(); }
 function navigate(next, id = null) { view = next; selectedId = id; render(); window.scrollTo(0, 0); }
 function heading(kicker, title, subtitle, action = '') { return `<div class="heading"><div><span class="kicker">${kicker}</span><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`; }
 function field(form, name) { return form.elements.namedItem(name).value; }
+async function documentPayload(file) {
+  if (!file) return null;
+  if (!/\.(pdf|doc|docx)$/i.test(file.name)) throw new Error('Choose a PDF, .doc, or .docx file');
+  if (file.size > 5 * 1024 * 1024) throw new Error('Document must be 5 MB or smaller');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  return { name: file.name, data: btoa(binary) };
+}
 function latest(p, type) { return (p.artifacts || []).filter(a => a.type === type).at(-1); }
 function blocking(p) { return p.decisions.filter(d => d.blocking !== false && d.status !== 'confirmed'); }
 function specReady(p) { return latest(p, 'spec')?.status === 'approved' && latest(p, 'shape')?.status === 'approved' && !blocking(p).length; }
@@ -51,14 +60,17 @@ function renderOverview() {
 }
 function renderNew() {
   content.innerHTML = heading('Start here', 'New project', 'Capture the original idea first. Combine project types when needed.') +
-    `<form id="new-form" class="panel"><div class="grid"><label class="field">Project name<input name="name" maxlength="120" required placeholder="e.g. Lead and quote tracker"></label><label class="field">Business outcome<input name="outcome" maxlength="2000" placeholder="e.g. Reduce time to send a quote"></label></div><label class="field">Original brief<textarea name="brief" required maxlength="10000" placeholder="Who needs it, what should it do, and why?"></textarea></label><label class="field">Current baseline<input name="baseline" maxlength="2000" placeholder="Leave blank if unknown"></label><h2>Pick project type</h2><label class="field">Primary archetype<select name="primary" required><option value="">Choose a starting point</option>${state.archetypes.map(a => `<option value="${a.id}">${escapeHtml(a.name)}${a.status === 'draft' ? ' (draft)' : ''}</option>`).join('')}</select></label><p class="muted">Add any other types involved:</p><div class="choices">${state.archetypes.map(a => `<label class="choice"><input type="checkbox" name="archetype" value="${a.id}"> ${escapeHtml(a.name)}</label>`).join('')}</div><p class="tip">These are discovery presets, not proof that a combination has been built or verified.</p><button class="button" type="submit">Create project </button></form>`;
+    `<form id="new-form" class="panel"><div class="grid"><label class="field">Project name<input name="name" maxlength="120" required placeholder="e.g. Lead and quote tracker"></label><label class="field">Business outcome<input name="outcome" maxlength="2000" placeholder="e.g. Reduce time to send a quote"></label></div><label class="field">Original brief or additional notes<textarea name="brief" maxlength="10000" placeholder="Who needs it, what should it do, and why?"></textarea></label><label class="field">Requirements document (PDF, .doc, or .docx; max 5 MB)<input type="file" name="document" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label><p class="muted">Provide a brief, a document, or both. Text is extracted from the document and kept as a source; scanned PDFs need OCR first.</p><label class="field">Current baseline<input name="baseline" maxlength="2000" placeholder="Leave blank if unknown"></label><h2>Pick project type</h2><label class="field">Primary archetype<select name="primary" required><option value="">Choose a starting point</option>${state.archetypes.map(a => `<option value="${a.id}">${escapeHtml(a.name)}${a.status === 'draft' ? ' (draft)' : ''}</option>`).join('')}</select></label><p class="muted">Add any other types involved:</p><div class="choices">${state.archetypes.map(a => `<label class="choice"><input type="checkbox" name="archetype" value="${a.id}"> ${escapeHtml(a.name)}</label>`).join('')}</div><p class="tip">These are discovery presets, not proof that a combination has been built or verified.</p><button class="button" type="submit">Create project</button></form>`;
   document.querySelector('#new-form').onsubmit = async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const primary = field(form, 'primary');
     const body = { name: field(form, 'name'), brief: field(form, 'brief'), outcome: field(form, 'outcome'), baseline: field(form, 'baseline'), primaryArchetypeId: primary, archetypeIds: [primary, ...[...form.querySelectorAll('[name=archetype]:checked')].map(input => input.value)] };
-    try { const project = await api('/api/projects', { method: 'POST', body }); await refresh(); navigate('project', project.id); notify('Project created'); }
-    catch (error) { notify(error.message, true); }
+    try {
+      body.document = await documentPayload(form.elements.namedItem('document').files[0]);
+      if (!body.brief.trim() && !body.document) throw new Error('Enter a brief or upload a document');
+      const project = await api('/api/projects', { method: 'POST', body }); await refresh(); navigate('project', project.id); notify('Project created');
+    } catch (error) { notify(error.message, true); }
   };
 }
 function renderArchetypes() {
@@ -71,7 +83,7 @@ function renderArchetypes() {
   };
 }
 function sourcePanel(p) {
-  return `<div class="panel"><h2>Sources</h2><p class="muted">Keep the original brief and later notes visible. Rules must point to at least one source.</p>${(p.sources || []).map(s => `<div class="record"><strong>${escapeHtml(s.label)}</strong><small> � ${escapeHtml(s.kind)} � ${new Date(s.createdAt).toLocaleString()}</small><p>${escapeHtml(s.content)}</p></div>`).join('')}<form id="source-form"><label class="field">Source label<input name="label" required maxlength="120" placeholder="e.g. Product interview 1"></label><label class="field">What did the source say?<textarea name="content" required maxlength="10000"></textarea></label><button class="button secondary">Add source note</button></form></div>`;
+  return `<div class="panel"><h2>Sources</h2><p class="muted">Keep the original brief, documents, and later notes visible. Rules must point to at least one source.</p>${(p.sources || []).map(s => `<div class="record"><strong>${escapeHtml(s.label)}</strong><small> · ${escapeHtml(s.kind)} · ${new Date(s.createdAt).toLocaleString()}</small>${s.kind === 'document' && s.file ? `<p><a href="/api/projects/${encodeURIComponent(p.id)}/sources/${encodeURIComponent(s.id)}/file">Download original document</a></p>` : ''}<p>${escapeHtml(s.content)}</p></div>`).join('')}<form id="source-form"><label class="field">Source label<input name="label" required maxlength="120" placeholder="e.g. Product interview 1"></label><label class="field">What did the source say?<textarea name="content" required maxlength="10000"></textarea></label><button class="button secondary">Add source note</button></form></div>`;
 }
 function rulePanel(p) {
   const sources = p.sources || [];
