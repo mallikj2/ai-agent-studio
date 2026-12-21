@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStore, createProject, addRequirement, addDecision } = require('../lib');
+const { createStore, createProject, addRequirement, addDecision, addArtifact, approveArtifact, recordDecision } = require('../lib');
 
 test('project data persists and requirements retain versions', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-test-'));
@@ -28,6 +28,34 @@ test('unknown archetype cannot be selected', () => {
   assert.throws(() => createProject(state, { name: 'X', brief: 'Y', archetypeIds: ['missing'] }), /valid archetype/);
 });
 
+test('v1 data migrates without turning legacy answers into confirmed policy', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-migrate-'));
+  try {
+    const file = path.join(directory, 'studio.json');
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, archetypes: [{ id: 'a', name: 'Admin' }], projects: [{ id: 'p', archetypeIds: ['a'], requirements: [{ text: 'Old note' }], decisions: [{ id: 'd', status: 'answered', answer: 'Maybe' }] }] }));
+    const project = createStore(file).read().projects[0];
+    assert.equal(project.primaryArchetypeId, 'a');
+    assert.deepEqual(project.artifacts, []);
+    assert.equal(project.decisions[0].status, 'assumption');
+    assert.equal(project.requirements[0].text, 'Old note');
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('new Shape version invalidates reviewed Spec and older versions cannot be approved', () => {
+  const state = { archetypes: [{ id: 'a' }], projects: [] };
+  const project = createProject(state, { name: 'P', brief: 'Brief', archetypeIds: ['a'] });
+  const question = addDecision(project, { question: 'Policy?', owner: 'Owner' });
+  const shape = addArtifact(project, { type: 'shape', sourceRef: 'Brief', content: 'Shape one' });
+  approveArtifact(project, shape.id, { approver: 'Reviewer' });
+  recordDecision(project, question.id, { answer: 'Policy A', answeredBy: 'Owner', status: 'confirmed' });
+  const spec = addArtifact(project, { type: 'spec', sourceRef: 'Shape v1', content: 'Spec one' });
+  approveArtifact(project, spec.id, { approver: 'Reviewer' });
+  assert.equal(spec.status, 'approved');
+  addArtifact(project, { type: 'shape', sourceRef: 'Change', content: 'Shape two' });
+  assert.equal(spec.status, 'stale');
+  assert.throws(() => approveArtifact(project, shape.id, { approver: 'Reviewer' }), /latest version/);
+});
+
 test('HTTP workflow creates a project and decision', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-http-test-'));
   const previousFile = process.env.STUDIO_DATA_FILE;
@@ -48,7 +76,27 @@ test('HTTP workflow creates a project and decision', async () => {
       body: JSON.stringify({ question: 'Who approves quotes?', owner: 'Product' })
     });
     assert.equal(decisionResponse.status, 201);
-    assert.equal((await decisionResponse.json()).status, 'open');
+    const decision = await decisionResponse.json();
+    assert.equal(decision.status, 'open');
+    const post = (route, body) => fetch(`${base}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const shape = await (await post(`/api/projects/${project.id}/artifacts`, { type: 'shape', sourceRef: 'Original brief', content: 'Journey and states' })).json();
+    const spec = await (await post(`/api/projects/${project.id}/artifacts`, { type: 'spec', sourceRef: 'Shape v1', content: 'Rule and acceptance example' })).json();
+    const earlyApproval = await post(`/api/projects/${project.id}/artifacts/${spec.id}/approve`, { approver: 'Reviewer' });
+    assert.equal(earlyApproval.status, 409);
+    assert.equal((await post(`/api/projects/${project.id}/artifacts/${shape.id}/approve`, { approver: 'Reviewer' })).status, 200);
+    const assumption = await fetch(`${base}/api/projects/${project.id}/decisions/${decision.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'Manager decides', answeredBy: 'Owner', status: 'assumption' }) });
+    assert.equal(assumption.status, 200);
+    assert.equal((await post(`/api/projects/${project.id}/artifacts/${spec.id}/approve`, { approver: 'Reviewer' })).status, 409);
+    const confirmed = await fetch(`${base}/api/projects/${project.id}/decisions/${decision.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'Manager decides', answeredBy: 'Owner', status: 'confirmed' }) });
+    assert.equal(confirmed.status, 200);
+    const approval = await post(`/api/projects/${project.id}/artifacts/${spec.id}/approve`, { approver: 'Reviewer' });
+    assert.equal(approval.status, 200);
+    assert.equal((await approval.json()).approval.digest.length, 64);
+    assert.equal((await post(`/api/projects/${project.id}/stage`, { stage: 'Build' })).status, 200);
+    await post(`/api/projects/${project.id}/decisions`, { question: 'New policy?', owner: 'Owner' });
+    assert.equal((await post(`/api/projects/${project.id}/stage`, { stage: 'Verify' })).status, 409);
+    const snapshot = await (await fetch(`${base}/api/state`)).json();
+    assert.equal(snapshot.projects[0].artifacts.at(-1).status, 'stale');
     const deletedResponse = await fetch(`${base}/api/projects/${project.id}`, { method: 'DELETE' });
     assert.equal(deletedResponse.status, 200);
     assert.ok((await deletedResponse.json()).deletedAt);
