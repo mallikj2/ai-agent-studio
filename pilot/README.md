@@ -1,6 +1,12 @@
 # Level 1 pilot kit
 
-Plain Markdown templates, role prompts and one small script. No application is needed to run the pilot, and every step can be done by hand in a terminal, as the design requires.
+Use the Markdown templates, role prompts and Node scripts from the Studio root. No server is required.
+
+## Import saved replies
+
+Run `npm run pilot:import -- raw.md artifacts notes --dry-run` before removing the preview flag. Put owner-authored SRC files in artifacts first. A Shaper reply needs SHAPE.md and at least one open Q. DEC assumptions and source-linked RISK files are optional. Use a FILE: filename.md line followed by fenced Markdown for each. Keep the original reply for review of any unfenced text. Check the result with `npm run pilot:trace -- artifacts`.
+
+For a single-document baseline use `npm run pilot:import -- --plain raw.md run-directory`. This preserves UTF-8 Markdown as SPEC.md. Both modes refuse overwrites. Use a fresh directory for a repeat experiment. Keep evaluation files outside agent context.
 
 | Stage | Use | Human gate |
 | --- | --- | --- |
