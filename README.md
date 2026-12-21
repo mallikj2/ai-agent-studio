@@ -36,6 +36,10 @@ Run checks with `npm test`.
 - Existing data migrates on restart. A one-time `data/studio.json.pre-v3.bak` backup is made before migration. Old generic snapshots remain available as legacy notes.
 - The design draft is the source for the larger vision. This repository starts deliberately with the project ledger and review surface.
 
+## Level 1 pilot kit
+
+The pilot itself runs from [`pilot/`](pilot/README.md): artifact templates, an ID scheme, five role prompts (Shaper, Spec Writer, Test Author, Builder, Critic), a pilot charter template, and `pilot/scripts/trace.js`, which checks links, approvals, stale pins and unverified criteria and prints a trace matrix. It needs no server and no API key. The application in this repository is frozen as an exploratory spike; new studio features wait for pilot results.
+
 ## Design direction and next work
 
 The [v2 combined design draft](docs/DESIGN_DRAFT.md) supersedes v1 for product scope and pilot sequencing. Its companion source record, `AI_AGENT_STUDIO_DESIGN_update.md`, governs schema, format, and stage-graph details where they conflict; that record is not included in this repository. The draft's Section 12 limits Level 1 work to pilot materials: Markdown templates, role prompts, and small ID/trace-matrix scripts. The current UI predates that boundary and remains an exploratory artifact; do not treat it as authorization for more studio application features or real client use.
