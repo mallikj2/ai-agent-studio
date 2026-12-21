@@ -1,7 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision } = require('./lib');
+const { STAGES, createStore, cleanText, getProject, createProject, addRequirement, addDecision, latestArtifact, blockers, addArtifact, approveArtifact, recordDecision } = require('./lib');
 
 const root = __dirname;
 const store = createStore(process.env.STUDIO_DATA_FILE || path.join(root, 'data', 'studio.json'));
@@ -72,12 +72,24 @@ const server = http.createServer(async (req, res) => {
       if (getProject(store.read(), id).deletedAt) throw Object.assign(new Error('Restore this project before editing it'), { status: 409 });
       if (segments[3] === 'requirements') return respond(res, 201, store.update(state => addRequirement(getProject(state, id), body)));
       if (segments[3] === 'decisions') return respond(res, 201, store.update(state => addDecision(getProject(state, id), body)));
+      if (segments[3] === 'artifacts') return respond(res, 201, store.update(state => addArtifact(getProject(state, id), body)));
       if (segments[3] === 'stage') return respond(res, 200, store.update(state => {
         const project = getProject(state, id);
         if (!STAGES.includes(body.stage)) throw Object.assign(new Error('Invalid stage'), { status: 400 });
+        if (STAGES.indexOf(body.stage) >= STAGES.indexOf('Build') && (latestArtifact(project, 'spec')?.status !== 'approved' || blockers(project).length)) {
+          throw Object.assign(new Error('Build and later stages require the latest Spec approval and confirmed blocking decisions'), { status: 409 });
+        }
         project.stage = body.stage;
         project.updatedAt = new Date().toISOString();
         return project;
+      }));
+    }
+    if (segments[0] === 'api' && segments[1] === 'projects' && segments[3] === 'artifacts' && segments[5] === 'approve' && segments.length === 6 && req.method === 'POST') {
+      const body = await bodyOf(req);
+      return respond(res, 200, store.update(state => {
+        const project = getProject(state, segments[2]);
+        if (project.deletedAt) throw Object.assign(new Error('Restore this project before editing it'), { status: 409 });
+        return approveArtifact(project, segments[4], body);
       }));
     }
     if (segments[0] === 'api' && segments[1] === 'projects' && segments[3] === 'decisions' && segments.length === 5 && req.method === 'PATCH') {
@@ -85,13 +97,7 @@ const server = http.createServer(async (req, res) => {
       return respond(res, 200, store.update(state => {
         const project = getProject(state, segments[2]);
         if (project.deletedAt) throw Object.assign(new Error('Restore this project before editing it'), { status: 409 });
-        const decision = project.decisions.find(d => d.id === segments[4]);
-        if (!decision) throw Object.assign(new Error('Decision not found'), { status: 404 });
-        decision.answer = cleanText(body.answer, 'Answer', 4000);
-        decision.status = 'answered';
-        decision.answeredAt = new Date().toISOString();
-        project.updatedAt = decision.answeredAt;
-        return decision;
+        return recordDecision(project, segments[4], body);
       }));
     }
     respond(res, 404, { error: 'Not found' });
