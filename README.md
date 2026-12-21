@@ -21,6 +21,7 @@ Run checks with `npm test`.
 3. Record requirements as versioned text; add decisions with owners and consequences.
 4. Move the project through Intake, Shape, Clarify, Spec, Design, Plan, Build, Verify, Release, and Maintain. Stages are a tracking aid; the UI does not claim they are verified gates.
 5. Add new archetype presets locally. These remain draft presets until evaluated; selecting one does not imply proven capability.
+6. Open a project and choose **Delete project** to move it to Trash. Use **Trash** on the overview to restore it. Trash is recoverable; there is no permanent deletion in this pilot.
 
 ## Current limits
 
