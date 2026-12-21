@@ -38,6 +38,24 @@ const server = http.createServer(async (req, res) => {
       const body = await bodyOf(req);
       return respond(res, 201, store.update(state => createProject(state, body)));
     }
+    if (segments[0] === 'api' && segments[1] === 'projects' && segments.length === 3 && req.method === 'DELETE') {
+      return respond(res, 200, store.update(state => {
+        const project = getProject(state, segments[2]);
+        if (project.deletedAt) throw Object.assign(new Error('Project is already in Trash'), { status: 409 });
+        project.deletedAt = new Date().toISOString();
+        project.updatedAt = project.deletedAt;
+        return project;
+      }));
+    }
+    if (segments[0] === 'api' && segments[1] === 'projects' && segments.length === 4 && segments[3] === 'restore' && req.method === 'POST') {
+      return respond(res, 200, store.update(state => {
+        const project = getProject(state, segments[2]);
+        if (!project.deletedAt) throw Object.assign(new Error('Project is not in Trash'), { status: 409 });
+        delete project.deletedAt;
+        project.updatedAt = new Date().toISOString();
+        return project;
+      }));
+    }
     if (req.method === 'POST' && url.pathname === '/api/archetypes') {
       const body = await bodyOf(req);
       return respond(res, 201, store.update(state => {
@@ -51,6 +69,7 @@ const server = http.createServer(async (req, res) => {
     if (segments[0] === 'api' && segments[1] === 'projects' && segments.length === 4 && req.method === 'POST') {
       const body = await bodyOf(req);
       const id = segments[2];
+      if (getProject(store.read(), id).deletedAt) throw Object.assign(new Error('Restore this project before editing it'), { status: 409 });
       if (segments[3] === 'requirements') return respond(res, 201, store.update(state => addRequirement(getProject(state, id), body)));
       if (segments[3] === 'decisions') return respond(res, 201, store.update(state => addDecision(getProject(state, id), body)));
       if (segments[3] === 'stage') return respond(res, 200, store.update(state => {
@@ -65,6 +84,7 @@ const server = http.createServer(async (req, res) => {
       const body = await bodyOf(req);
       return respond(res, 200, store.update(state => {
         const project = getProject(state, segments[2]);
+        if (project.deletedAt) throw Object.assign(new Error('Restore this project before editing it'), { status: 409 });
         const decision = project.decisions.find(d => d.id === segments[4]);
         if (!decision) throw Object.assign(new Error('Decision not found'), { status: 404 });
         decision.answer = cleanText(body.answer, 'Answer', 4000);
