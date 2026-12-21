@@ -1,0 +1,12 @@
+{
+  "name": "ai-agent-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local, human-supervised project studio foundation",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}
+
