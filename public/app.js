@@ -70,10 +70,45 @@ function renderArchetypes() {
     catch (error) { notify(error.message, true); }
   };
 }
-function artifactPanel(p, type) {
+function sourcePanel(p) {
+  return `<div class="panel"><h2>Sources</h2><p class="muted">Keep the original brief and later notes visible. Rules must point to at least one source.</p>${(p.sources || []).map(s => `<div class="record"><strong>${escapeHtml(s.label)}</strong><small> � ${escapeHtml(s.kind)} � ${new Date(s.createdAt).toLocaleString()}</small><p>${escapeHtml(s.content)}</p></div>`).join('')}<form id="source-form"><label class="field">Source label<input name="label" required maxlength="120" placeholder="e.g. Product interview 1"></label><label class="field">What did the source say?<textarea name="content" required maxlength="10000"></textarea></label><button class="button secondary">Add source note</button></form></div>`;
+}
+function rulePanel(p) {
+  const sources = p.sources || [];
+  return `<div class="panel"><h2>Rules & acceptance</h2><p class="muted">Each rule has a stable ID, source links and examples. A material edit goes through Change center.</p>${(p.rules || []).map(r => `<div class="record"><strong>${escapeHtml(r.code)} � ${escapeHtml(r.title)} � v${r.version}</strong><p>${escapeHtml(r.statement)}</p><small>Sources: ${r.sourceIds.map(id => escapeHtml(sources.find(s => s.id === id)?.label || 'Missing source')).join(', ')}</small><ul>${r.acceptanceExamples.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>${r.history.length ? `<small>${r.history.length} earlier version(s) retained</small>` : ''}</div>`).join('') || '<p class="muted">No structured rules yet.</p>'}<form id="rule-form"><label class="field">Rule title<input name="title" required maxlength="160" placeholder="e.g. Only approved quote revision can be sent"></label><label class="field">Rule statement<textarea name="statement" required maxlength="4000"></textarea></label><label class="field">Acceptance examples (one per line)<textarea name="examples" required placeholder="Given ..., when ..., then ..."></textarea></label><fieldset><legend>Source links</legend>${sources.map(s => `<label class="choice"><input type="checkbox" name="source" value="${s.id}"> ${escapeHtml(s.label)}</label>`).join('')}</fieldset><button class="button secondary">Add rule</button></form></div>`;
+}
+function baseChangePanel(p) {
+  const rules = p.rules || [];
+  const sources = p.sources || [];
+  const currentSpec = latest(p, 'spec');
+  return `<div class="panel"><h2>Change center</h2><p class="muted">A proposal records the old rule version and possible impact. Approval updates the rule and makes the reviewed Spec stale. Design, code and test impact still need manual review.</p>${(p.changeRequests || []).map(c => `<div class="record"><strong>${escapeHtml(rules.find(r => r.id === c.ruleId)?.code || 'Rule')} � ${escapeHtml(c.status)}</strong><p>${escapeHtml(c.reason)}</p><p><small>v${c.baseVersion}  ${escapeHtml(c.title)}: ${escapeHtml(c.statement)}</small></p><small>Impact at proposal: Spec ${c.impact.specVersion ? `v${c.impact.specVersion}` : 'not started'}${c.impact.specLinked ? ' linked' : ' not linked'}; stage ${escapeHtml(c.impact.stage)}. ${escapeHtml(c.impact.note)}</small>${c.status === 'proposed' ? `<form class="change-review-form inline-form" data-change="${c.id}"><label class="field">Human reviewer<input name="reviewer" required maxlength="120"></label><label class="field">Decision<select name="decision"><option value="approved">Approve change</option><option value="rejected">Reject change</option></select></label><button class="button small secondary">Record review</button></form>` : `<p class="review-note">${escapeHtml(c.status)} by ${escapeHtml(c.reviewedBy)} � ${new Date(c.reviewedAt).toLocaleString()}</p>`}</div>`).join('') || '<p class="muted">No change proposals yet.</p>'}${rules.length ? `<form id="change-form"><label class="field">Rule to change<select name="ruleId">${rules.map(r => `<option value="${r.id}">${escapeHtml(r.code)} � ${escapeHtml(r.title)}</option>`).join('')}</select></label><div class="tip" id="impact-preview">${currentSpec ? `Current Spec v${currentSpec.version} will need re-review if this change is approved.` : 'No Spec version exists yet.'}</div><label class="field">Proposed title<input name="title" required maxlength="160"></label><label class="field">Proposed statement<textarea name="statement" required maxlength="4000"></textarea></label><label class="field">Proposed acceptance examples (one per line)<textarea name="examples" required></textarea></label><fieldset><legend>Sources for proposed rule</legend>${sources.map(s => `<label class="choice"><input type="checkbox" name="source" value="${s.id}"> ${escapeHtml(s.label)}</label>`).join('')}</fieldset><div class="grid"><label class="field">Reason<input name="reason" required maxlength="2000"></label><label class="field">Requested by<input name="requestedBy" required maxlength="120"></label></div><button class="button secondary">Propose change</button></form>` : '<p class="muted">Add a rule before proposing a change.</p>'}</div>`;
+}
+function changePanel(p) {
+  let html = baseChangePanel(p);
+  for (const change of p.changeRequests || []) {
+    if (change.status !== 'proposed') continue;
+    const rule = p.rules.find(r => r.id === change.ruleId);
+    const before = `<div class="change-delta"><strong>Current ${escapeHtml(rule.code)} v${rule.version}</strong><p>${escapeHtml(rule.statement)}</p><small>Examples: ${rule.acceptanceExamples.map(escapeHtml).join(' | ')}</small></div>`;
+    const after = `<div class="change-delta"><strong>Proposed</strong><p>${escapeHtml(change.statement)}</p><small>Examples: ${change.acceptanceExamples.map(escapeHtml).join(' | ')} � Sources: ${change.sourceIds.map(id => escapeHtml(p.sources.find(s => s.id === id)?.label || 'Missing source')).join(', ')}</small></div>`;
+    const marker = `<form class="change-review-form inline-form" data-change="${change.id}">`;
+    html = html.replace(marker, before + after + marker);
+  }
+  return html;
+}
+function baseArtifactPanel(p, type) {
   const versions = (p.artifacts || []).filter(a => a.type === type);
   const current = versions.at(-1);
   return `<div class="panel"><div class="list-heading"><h2>${type === 'shape' ? 'Shape' : 'Spec'} drafts</h2><span class="pill ${current?.status === 'approved' ? '' : 'neutral'}">${current ? `v${current.version} � ${escapeHtml(current.status)}` : 'Not started'}</span></div><p class="muted">${type === 'shape' ? 'Users, journeys, states, data, boundaries and unknowns.' : 'Rules, acceptance examples, exclusions, nonfunctional needs and open conditions.'}</p>${versions.map(a => `<div class="record"><strong>v${a.version} � ${escapeHtml(a.status)}</strong><small> � Source: ${escapeHtml(a.sourceRef)} � ${new Date(a.createdAt).toLocaleString()}</small><p>${escapeHtml(a.content)}</p>${a.approval ? `<p class="review-note">Reviewed by ${escapeHtml(a.approval.reviewer)} at ${new Date(a.approval.at).toLocaleString()} � content SHA-256 ${escapeHtml(a.approval.digest.slice(0, 12))}.${a.status === 'stale' ? ' � review is stale' : ''}</p>` : ''}${current?.id === a.id && a.status !== 'approved' ? `<form class="approve-form inline-form" data-artifact="${a.id}"><label class="field">Reviewer name<input name="approver" maxlength="120" required placeholder="Name of human reviewer"></label><button class="button small secondary">Record review</button></form>` : ''}</div>`).join('') || '<p class="muted">No typed draft yet.</p>'}<form class="artifact-form" data-type="${type}"><label class="field">Source reference<input name="sourceRef" required maxlength="500" placeholder="e.g. Original brief + decision D-2"></label><label class="field">New ${type === 'shape' ? 'Shape' : 'Spec'} version<textarea name="content" required maxlength="15000" placeholder="Write the reviewable draft here"></textarea></label><button class="button secondary">Save draft version</button></form></div>`;
+}
+function artifactPanel(p, type) {
+  let html = baseArtifactPanel(p, type);
+  if (type === 'spec' && (p.rules || []).length) {
+    const choices = `<fieldset><legend>Rules covered by this Spec</legend>${p.rules.map(r => `<label class="choice"><input type="checkbox" name="rule" value="${r.id}"> ${escapeHtml(r.code)} � ${escapeHtml(r.title)} (v${r.version})</label>`).join('')}</fieldset>`;
+    html = html.replace('<button class="button secondary">Save draft version</button>', `${choices}<button class="button secondary">Save draft version</button>`);
+    const current = latest(p, 'spec');
+    if (current) html = html.replace('<p class="muted">Rules, acceptance examples, exclusions, nonfunctional needs and open conditions.</p>', `<p class="muted">Rules, acceptance examples, exclusions, nonfunctional needs and open conditions. Current draft links ${(current.ruleIds || []).length} of ${p.rules.length} rules.</p>`);
+  }
+  return html;
 }
 function decisionPanel(p) {
   return `<div class="panel"><h2>Decision inbox <span class="pill">${blocking(p).length} blocking</span></h2><p class="muted">Assumptions and older answers are not confirmed decisions. Record who answered and whether the business owner confirmed it.</p>${p.decisions.map(d => `<div class="record"><strong>${escapeHtml(d.question)}</strong><p><small>Owner: ${escapeHtml(d.owner)}${d.consequence ? ` � Consequence: ${escapeHtml(d.consequence)}` : ''} � ${d.blocking === false ? 'Nonblocking' : 'Blocks review'}</small></p><span class="pill ${d.status === 'confirmed' ? '' : 'neutral'}">${escapeHtml(d.status === 'answered' ? 'legacy answer, unconfirmed' : d.status)}</span>${d.answer ? `<p>${escapeHtml(d.answer)}${d.answeredBy ? ` - ${escapeHtml(d.answeredBy)}` : ''}</p>` : ''}<form class="answer-form" data-decision="${d.id}"><label class="field">Answer<input name="answer" required maxlength="4000" value="${escapeHtml(d.answer)}" placeholder="Record the decision"></label><div class="grid"><label class="field">Answered by<input name="answeredBy" required maxlength="120" value="${escapeHtml(d.answeredBy || '')}" placeholder="Human decision owner"></label><label class="field">Classification<select name="status"><option value="assumption" ${d.status === 'assumption' ? 'selected' : ''}>Assumption, needs confirmation</option><option value="confirmed" ${d.status === 'confirmed' ? 'selected' : ''}>Confirmed business decision</option></select></label></div><button class="button small secondary">${d.status === 'open' ? 'Record answer' : 'Update decision'}</button></form></div>`).join('') || '<p class="muted">No questions yet.</p>'}<form id="decision-form"><label class="field">Open question<input name="question" required maxlength="2000" placeholder="What needs a human decision?"></label><div class="grid"><label class="field">Owner<input name="owner" required maxlength="120" placeholder="Product owner"></label><label class="field">Consequence<input name="consequence" maxlength="2000" placeholder="What does this block?"></label></div><button class="button secondary">Add blocking question</button></form></div>`;
@@ -91,6 +126,9 @@ function renderProject() {
     `<div class="stage-list">${state.stages.map(s => `<span class="${p.stage === s ? (paused ? 'paused' : 'current') : ''}">${escapeHtml(s)}${p.stage === s && paused ? ' � paused' : ''}</span>`).join('')}</div><div class="tip gate">${ready ? `Latest Spec v${latest(p, 'spec').version} has a recorded human review. This is a planning gate, not proof of implementation.` : `${paused ? `${escapeHtml(p.stage)} paused. ` : ''}Build blocked: ${pending} unconfirmed blocking decision(s); Shape and latest Spec both need recorded human review.`}</div>` +
     `<div class="grid"><div><div class="panel"><h2>Source & outcome</h2><p>${escapeHtml(p.brief)}</p><p><strong>Intended outcome:</strong> ${escapeHtml(p.outcome || 'To clarify')}</p><p><strong>Baseline:</strong> ${escapeHtml(p.baseline)}</p></div>${artifactPanel(p, 'shape')}${artifactPanel(p, 'spec')}<div class="panel"><h2>Legacy requirement snapshots</h2><p class="muted">Earlier entries remain readable but have no typed review or approval. Copy relevant content into a new Shape or Spec draft to review it.</p>${p.requirements.map(r => `<div class="record"><small>Snapshot ${r.version} � ${new Date(r.createdAt).toLocaleString()}</small><p>${escapeHtml(r.text)}</p></div>`).join('') || '<p class="muted">None.</p>'}<form id="requirement-form"><label class="field">Add legacy note<textarea name="text" required maxlength="10000"></textarea></label><button class="button secondary">Record note</button></form></div></div>` +
     `<div><div class="panel"><h2>Current working stage</h2><p class="muted">A stage label tracks work in progress. Build and later stages require the latest approved Spec and confirmed blocking decisions; deployment and release evidence are not automated yet.</p><form id="stage-form" class="inline-form"><label class="field">Stage<select name="stage">${state.stages.map(s => `<option ${s === p.stage ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}</select></label><button class="button secondary">Update</button></form></div>${decisionPanel(p)}</div></div>`;
+  const columns = content.querySelector('.grid');
+  columns.children[0].children[0].insertAdjacentHTML('afterend', sourcePanel(p) + rulePanel(p));
+  columns.children[1].insertAdjacentHTML('beforeend', changePanel(p));
   document.querySelector('#back').onclick = () => navigate('overview');
   document.querySelector('#delete-project').onclick = async () => {
     if (!window.confirm(`Move "${p.name}" to Trash? You can restore it later.`)) return;
@@ -98,17 +136,35 @@ function renderProject() {
     catch (error) { notify(error.message, true); }
   };
   bindForm('#requirement-form', `/api/projects/${p.id}/requirements`, 'Note recorded', f => ({ text: field(f, 'text') }));
+  bindForm('#source-form', `/api/projects/${p.id}/sources`, 'Source added', f => ({ label: field(f, 'label'), content: field(f, 'content') }));
+  bindForm('#rule-form', `/api/projects/${p.id}/rules`, 'Rule added', f => ({ title: field(f, 'title'), statement: field(f, 'statement'), acceptanceExamples: field(f, 'examples').split('\n').map(s => s.trim()).filter(Boolean), sourceIds: [...f.querySelectorAll('[name=source]:checked')].map(input => input.value) }));
   bindForm('#decision-form', `/api/projects/${p.id}/decisions`, 'Question added', f => ({ question: field(f, 'question'), owner: field(f, 'owner'), consequence: field(f, 'consequence') }));
   bindForm('#stage-form', `/api/projects/${p.id}/stage`, 'Stage updated', f => ({ stage: field(f, 'stage') }));
-  document.querySelectorAll('.artifact-form').forEach(form => bindForm(form, `/api/projects/${p.id}/artifacts`, 'Draft version saved', f => ({ type: f.dataset.type, sourceRef: field(f, 'sourceRef'), content: field(f, 'content') })));
+  document.querySelectorAll('.artifact-form').forEach(form => bindForm(form, `/api/projects/${p.id}/artifacts`, 'Draft version saved', f => ({ type: f.dataset.type, sourceRef: field(f, 'sourceRef'), content: field(f, 'content'), ruleIds: [...f.querySelectorAll('[name=rule]:checked')].map(input => input.value) })));
   document.querySelectorAll('.approve-form').forEach(form => bindForm(form, `/api/projects/${p.id}/artifacts/${form.dataset.artifact}/approve`, 'Review recorded', f => ({ approver: field(f, 'approver') })));
   document.querySelectorAll('.answer-form').forEach(form => bindForm(form, `/api/projects/${p.id}/decisions/${form.dataset.decision}`, 'Decision updated', f => ({ answer: field(f, 'answer'), answeredBy: field(f, 'answeredBy'), status: field(f, 'status') }), 'PATCH'));
+  document.querySelectorAll('.change-review-form').forEach(form => bindForm(form, `/api/projects/${p.id}/changes/${form.dataset.change}/review`, 'Change reviewed', f => ({ reviewer: field(f, 'reviewer'), decision: field(f, 'decision') })));
+  const changeForm = document.querySelector('#change-form');
+  if (changeForm) {
+    const prefill = () => {
+      const rule = p.rules.find(r => r.id === field(changeForm, 'ruleId'));
+      changeForm.elements.namedItem('title').value = rule.title;
+      changeForm.elements.namedItem('statement').value = rule.statement;
+      changeForm.elements.namedItem('examples').value = rule.acceptanceExamples.join('\n');
+      changeForm.querySelectorAll('[name=source]').forEach(input => { input.checked = rule.sourceIds.includes(input.value); });
+      const spec = latest(p, 'spec');
+      document.querySelector('#impact-preview').textContent = spec ? `Spec v${spec.version} ${spec.ruleIds?.includes(rule.id) ? 'links this rule' : 'does not link this rule'}; approving a change will make its review stale. Other impacts need manual review.` : 'No Spec version exists yet.';
+    };
+    changeForm.elements.namedItem('ruleId').onchange = prefill;
+    prefill();
+    bindForm(changeForm, f => `/api/projects/${p.id}/rules/${field(f, 'ruleId')}/changes`, 'Change proposed', f => ({ title: field(f, 'title'), statement: field(f, 'statement'), acceptanceExamples: field(f, 'examples').split('\n').map(s => s.trim()).filter(Boolean), sourceIds: [...f.querySelectorAll('[name=source]:checked')].map(input => input.value), reason: field(f, 'reason'), requestedBy: field(f, 'requestedBy') }));
+  }
 }
 function bindForm(selector, url, success, payload, method = 'POST') {
   const form = typeof selector === 'string' ? document.querySelector(selector) : selector;
   form.onsubmit = async event => {
     event.preventDefault();
-    try { await api(url, { method, body: payload(event.currentTarget) }); await refresh(); notify(success); }
+    try { await api(typeof url === 'function' ? url(event.currentTarget) : url, { method, body: payload(event.currentTarget) }); await refresh(); notify(success); }
     catch (error) { notify(error.message, true); }
   };
 }
